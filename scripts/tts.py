@@ -58,6 +58,8 @@ def segments(s):
                 parts = "".join(f"{x.get('w','')}，{x.get('m','')}。" for x in n.get("parts", []))
                 quotes = "".join(f"{q.get('src','')}：{q.get('text','')}。" + (f"意思是：{q['mean']}" if q.get("mean") else "") for q in n.get("quotes", []))
                 seg.append((f"note-{vi}-{ni}", n.get("term", "") + "。" + (("白話來說：" + n["plain"]) if n.get("plain") else "") + parts + quotes + "".join(paras(n.get("text")))))
+    for i, x in enumerate(s.get("xin") or []):
+        seg.append((f"xin-{i}", ("人心看・佛心看。" if i == 0 else "") + (x.get("phrase", "") + "。" if x.get("phrase") else "") + "用人心看：" + x.get("ren", "") + "用佛心看：" + x.get("fo", "")))
     if s.get("yiguandao"):
         seg.append(("dao", "與道的連結。" + "".join(paras(s["yiguandao"]))))
     m = s.get("modern") or {}

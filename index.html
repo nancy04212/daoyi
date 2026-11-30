@@ -296,6 +296,21 @@ dl.parts dd{margin:0;color:var(--ink2)}
 .seg button{flex:1;padding:8px 0;border-radius:8px;font-size:14px;font-weight:600;color:var(--ink2)}
 .seg button.on{background:var(--card);color:var(--ink);box-shadow:0 1px 4px rgba(0,0,0,.12)}
 .ctx{font-size:13.5px;color:var(--mute);margin:-4px 0 10px}
+.xin{background:var(--card);border:.5px solid var(--line);border-radius:14px;margin:0 auto 10px;max-width:34em;overflow:hidden}
+.xin-p{padding:14px 16px 4px;font-family:var(--read);font-weight:700;font-size:1.06em;line-height:1.6;color:var(--ink)}
+.xin-r{display:grid;grid-template-columns:4.2em 1fr;gap:10px;padding:10px 16px;align-items:baseline}
+.xin-r+.xin-r{border-top:.5px solid var(--line)}
+.xin-r span{font-family:var(--sans);font-size:12.5px;font-weight:700;color:var(--mute);letter-spacing:.5px}
+.xin-r.fo{background:color-mix(in srgb,var(--gold) 9%,transparent)}
+.xin-r.fo span{color:var(--red)}
+.xin-r p{margin:0;font-size:.97em;line-height:1.8;color:var(--ink2);text-indent:0;text-align:left}
+.xin-r.fo p{color:var(--ink)}
+.xin.speaking{box-shadow:0 0 0 2px var(--gold) inset}
+.rhythm{display:flex;gap:6px;margin:0 0 12px}
+.rhythm i{flex:1;font-style:normal;text-align:center;font-family:var(--sans);font-size:12.5px;font-weight:600;padding:7px 0;border-radius:9px;background:var(--fill);color:var(--mute)}
+.rhythm i.on{background:#2f6b4a;color:#fff}
+.rhythm i.past{color:var(--ink2)}
+.cover .gp{font-family:var(--sans);font-size:10.5px;font-weight:700;letter-spacing:1.5px;opacity:.75;margin-bottom:6px}
 .ctx b{color:var(--ink2)}
 .cardwrap{border-radius:18px;overflow:hidden;box-shadow:0 12px 30px rgba(60,40,20,.18);background:var(--card)}
 .cardwrap canvas{display:block;width:100%;height:auto}
@@ -697,7 +712,7 @@ function textLen(s){
   let n = 0; const add = t => paras(t).forEach(x => n += x.length);
   add(s.story); (s.verses||[]).forEach(v => (v.notes||[]).forEach(x => { add(x.text); add(x.plain); (x.quotes||[]).forEach(q => { add(q.text); add(q.mean); }); }));
   (s.examples||[]).forEach(x => add(x.text)); (s.deeper||[]).forEach(x => add(x.a));
-  add(s.yiguandao); add(s.reflection); add(s.practice); add(s.forTeller);
+  (s.xin||[]).forEach(x => { add(x.ren); add(x.fo); }); add(s.yiguandao); add(s.reflection); add(s.practice); add(s.forTeller);
   if(s.daoyi){ add(s.daoyi.theme); add(s.daoyi.points); add(s.daoyi.opening); add(s.daoyi.bridge); add(s.daoyi.cautions); }
   return n;
 }
@@ -744,6 +759,10 @@ function renderRead(){
   }
   if(s.examples?.length) h += sec("s-ex","生活裡的例子") + s.examples.map((x,i) => `<div class="box" data-k="ex-${i}"><h3>${esc(x.title)}</h3>${P(x.text)}</div>`).join("");
   if(s.deeper?.length) h += sec("s-why","為什麼？") + s.deeper.map((d,i) => `<details class="qa" ${i===0?"open":""}><summary>${esc(d.q)}</summary><div class="a">${P(d.a)}</div></details>`).join("");
+  if(s.xin?.length){
+    h += sec("s-xin","人心看・佛心看");
+    h += s.xin.map((x,i) => `<div class="xin" data-k="xin-${i}">${x.phrase ? `<div class="xin-p">${fmt(x.phrase)}</div>` : ""}<div class="xin-r"><span>人心看</span><p>${fmt(x.ren)}</p></div><div class="xin-r fo"><span>佛心看</span><p>${fmt(x.fo)}</p></div></div>`).join("");
+  }
   if(s.yiguandao) h += sec("s-dao","與道的連結") + `<div class="box accent" data-k="dao">${P(s.yiguandao)}</div>`;
   if(s.reflection || s.practice){
     h += sec("s-take","今日帶走");
@@ -816,7 +835,7 @@ function renderList(){
   $("#shelf").innerHTML = topics.filter(t => !t.hidden).map(t => {
     const n = counts[t.id] || 0, pct = t.total ? Math.min(100, n / t.total * 100) : 0;
     return `<button class="cover ${filter===t.id?"on":""} ${n?"":"dim"}" data-t="${t.id}" style="background:linear-gradient(160deg, ${t.color}, color-mix(in srgb, ${t.color} 70%, #000))">
-      <div class="nm">${esc(t.name)}</div><div class="tg">${esc(t.tagline || "")}</div>
+      ${t.group ? `<div class="gp">${esc(t.group)}</div>` : ""}<div class="nm">${esc(t.name)}</div><div class="tg">${esc(t.tagline || "")}</div>
       <div class="ct">${n ? `${n} 則` : "即將開講"}${t.total ? `・共 ${t.total} ${esc(t.unit)}` : ""}</div>${t.total ? `<div class="bar"><i style="width:${pct}%"></i></div>` : ""}</button>`;
   }).join("");
   $$("#shelf .cover").forEach(b => b.onclick = () => { filter = filter === b.dataset.t ? "all" : b.dataset.t; renderList(); $("#listTitle").scrollIntoView({behavior:"smooth", block:"start"}); });
@@ -855,43 +874,51 @@ function streakInfo(){
   for(let i = 27; i >= 0; i--){ const d = new Date(today); d.setDate(today.getDate() - i); days.push({date: ymd(d), st: actState(ymd(d)).status, today: i === 0}); }
   return {n, days};
 }
-function renderAct(){
-  const s = current; if(!s) return;
-  const st = actState(s.date), info = streakInfo(), ch = s.challenge;
+async function renderAct(){
+  const latest = index[0]; if(!latest) return;
+  const s = await getStory(latest.date); if(!s) return;
+  const today = ymd(new Date());
+  const dayN = Math.min(3, Math.max(1, Math.round((new Date(today+"T00:00:00") - new Date(s.date+"T00:00:00")) / 864e5) + 1));
+  const st = actState(today), info = streakInfo(), ch = s.challenge || {};
+  const xin = (s.xin || [])[0];
+  const plans = {
+    1: { k: "第 1 天・吸收", title: "讀懂這一則", steps: ["讀完故事與逐句細解，或聽一遍朗讀", "找出最打動你的一句話", "用自己的話說出它在講什麼"], evening: "今天讀到的哪一句，讓我停下來想了一下？" },
+    2: { k: "第 2 天・審思", title: "人心看・佛心看", steps: ["遇到一件事時，先停三秒", "問自己：我現在是用人心，還是佛心在看？", "把當下的念頭寫下來"], evening: "今天哪一個念頭，是人心在揀擇？" },
+    3: { k: "第 3 天・沉澱", title: ch.title || "講給一個人聽", steps: ch.steps?.length ? ch.steps : ["一句話說出主旨", "講一段經文和它的意思", "問對方一個問題"], evening: ch.evening || "今天講出來之後，自己又多懂了什麼？" }
+  };
+  const pl = plans[dayN];
+  if(!st.story) st.story = s.date;
   let h = `<div class="largetitle"><div><div class="sub">PRACTICE IN LIFE</div><h1>實踐</h1></div></div>
     <div class="streak"><div class="n">${info.n}</div><div class="l"><b>天連續實踐</b>做到一部分也算數</div>
-    <div class="dots" aria-label="近四週">${info.days.map(d => `<i class="${d.st==="done"?"s1":d.st==="part"?"s2":d.st==="skip"?"s3":""} ${d.today?"today":""}" title="${d.date}"></i>`).join("")}</div></div>`;
-  if(!ch){ h += `<div class="empty">這則沒有實踐挑戰，回到「今日」看看最新一則吧。</div>`; $("#actInner").innerHTML = h; return; }
-  h += `<div class="ctx">來自：<b>${esc(s.title)}</b></div>
-    <div class="chal"><div class="k">TODAY'S PRACTICE</div><h3>${esc(ch.title)}</h3>${s.hook ? `<p style="margin:0;opacity:.88;font-size:15px;line-height:1.7">${esc(s.hook)}</p>` : ""}</div>
-    <div class="group">${(ch.steps||[]).map((x,i) => `<button class="stepck ${st.steps.includes(i)?"on":""}" data-i="${i}"><div class="bx"></div><span>${esc(x)}</span></button>`).join("")}</div>
+    <div class="dots" aria-label="近四週">${info.days.map(d => `<i class="${d.st==="done"?"s1":d.st==="part"?"s2":d.st==="skip"?"s3":""} ${d.today?"today":""}" title="${d.date}"></i>`).join("")}</div></div>
+    <div class="rhythm">${["吸收","審思","沉澱"].map((x,i) => `<i class="${i+1===dayN?"on":i+1<dayN?"past":""}">${x}</i>`).join("")}</div>
+    <div class="ctx">這一則：<b>${esc(s.title)}</b>・三天慢慢消化</div>
+    <div class="chal"><div class="k">${pl.k}</div><h3>${esc(pl.title)}</h3>${dayN === 1 && s.hook ? `<p style="margin:0;opacity:.88;font-size:15px;line-height:1.7">${esc(s.hook)}</p>` : ""}${dayN === 2 && xin ? `<p style="margin:0;opacity:.9;font-size:14.5px;line-height:1.75">${xin.phrase ? `${fmt(xin.phrase)}<br>` : ""}人心看：${fmt(xin.ren)}<br>佛心看：${fmt(xin.fo)}</p>` : ""}</div>
+    <div class="group">${pl.steps.map((x,i) => `<button class="stepck ${st.steps.includes(i)?"on":""}" data-i="${i}"><div class="bx"></div><span>${esc(x)}</span></button>`).join("")}</div>
     <div class="sec" style="max-width:none">晚上回來打卡</div>
     <div class="status3">
       <button data-s="done" class="${st.status==="done"?"on":""}"><i>🌕</i>做到了</button>
       <button data-s="part" class="${st.status==="part"?"on":""}"><i>🌗</i>做了一部分</button>
       <button data-s="skip" class="${st.status==="skip"?"on":""}"><i>🌑</i>明天再試</button></div>
-    <div class="box" style="margin-bottom:10px"><h3>今晚問問自己</h3><p style="font-family:var(--read);line-height:1.8">${esc(ch.evening || "今天你做到了什麼？遇到什麼困難？")}</p></div>
-    <textarea id="actNote" placeholder="寫下今天發生的事、你的感受…（只存在這台裝置）">${esc(st.note)}</textarea>`;
-  if(s.daoyi?.theme){
-    h += `<div class="sec" style="max-width:none">要分享的主旨</div><div class="dy-theme">${esc(s.daoyi.theme)}</div><div class="btnrow"><button class="btn" id="actTalk">打開練講</button></div>`;
-  }
-  if(s.scenarios?.length){
-    h += `<div class="sec" style="max-width:none">口袋小卡：當下對自己說</div><div class="group">` + s.scenarios.map(x => `<div class="setrow" style="align-items:flex-start"><div class="lbl" style="font-size:15px;line-height:1.6"><span style="display:block;font-size:12.5px;color:var(--mute)">${esc(x.situation)}</span><b style="font-family:var(--serifF);color:var(--red)">${esc(x.line || x.after)}</b></div></div>`).join("") + `</div>`;
-  }
-  const past = index.filter(x => x.date !== s.date && actState(x.date).status).slice(0, 14);
+    <div class="box" style="margin-bottom:10px"><h3>今晚問問自己</h3><p style="font-family:var(--read);line-height:1.8">${esc(pl.evening)}</p></div>
+    <textarea id="actNote" placeholder="寫下今天發生的事、你的感受…（只存在這台裝置）">${esc(st.note)}</textarea>
+    <div class="btnrow"><button class="btn" id="actRead">${dayN === 1 ? "去讀這一則" : "再讀一次"}</button>${s.daoyi?.theme ? `<button class="btn" id="actTalk">打開練講</button>` : ""}</div>`;
+  const past = [];
+  for(let i = 1; i <= 28; i++){ const d = new Date(); d.setDate(d.getDate() - i); const k = ymd(d), a = actState(k); if(a.status) past.push([k, a]); }
   if(past.length){
-    h += `<div class="sec" style="max-width:none">實踐紀錄</div><div class="group hist">` + past.map(x => {
-      const a = actState(x.date), d = new Date(x.date+"T00:00:00");
-      return `<button class="row" data-d="${x.date}"><div class="date"><b>${d.getDate()}</b><span>${d.getMonth()+1}月</span></div><div class="t"><b>${a.status==="done"?"🌕":a.status==="part"?"🌗":"🌑"} ${esc(x.title)}</b><span>${esc(a.note ? a.note.slice(0, 40) : "（沒有寫心得）")}</span></div><div class="chev"></div></button>`;
+    h += `<div class="sec" style="max-width:none">實踐紀錄</div><div class="group hist">` + past.slice(0, 14).map(([k, a]) => {
+      const d = new Date(k+"T00:00:00"), sd = a.story || k, t = index.find(x => x.date === sd);
+      return `<button class="row" data-d="${t ? sd : ""}"><div class="date"><b>${d.getDate()}</b><span>${d.getMonth()+1}月</span></div><div class="t"><b>${a.status==="done"?"🌕":a.status==="part"?"🌗":"🌑"} ${esc(t?.title || "")}</b><span>${esc(a.note ? a.note.slice(0, 40) : "（沒有寫心得）")}</span></div><div class="chev"></div></button>`;
     }).join("") + `</div>`;
   }
   $("#actInner").innerHTML = h;
-  const save = () => store.set("act:" + s.date, st);
+  const save = () => store.set("act:" + today, st);
   $$("#actInner .stepck").forEach(b => b.onclick = () => { const i = +b.dataset.i; st.steps = st.steps.includes(i) ? st.steps.filter(x => x !== i) : [...st.steps, i]; b.classList.toggle("on"); save(); });
   $$("#actInner .status3 button").forEach(b => b.onclick = () => { st.status = b.dataset.s; save(); renderAct(); toast(st.status === "done" ? "太好了，做到了 🙏" : st.status === "part" ? "有開始就很好" : "明天再試，沒關係"); });
   $("#actNote").oninput = e => { st.note = e.target.value; save(); };
-  if($("#actTalk")) $("#actTalk").onclick = () => { pTab = "daoyi"; go("practice"); };
-  $$("#actInner .hist .row").forEach(b => b.onclick = async () => { await openStory(b.dataset.d); renderAct(); window.scrollTo(0,0); });
+  $("#actRead").onclick = async () => { await openStory(s.date); go("read"); };
+  if($("#actTalk")) $("#actTalk").onclick = async () => { if(current?.date !== s.date) await openStory(s.date, false); pTab = "daoyi"; go("practice"); };
+  $$("#actInner .hist .row").forEach(b => b.onclick = async () => { if(!b.dataset.d) return; await openStory(b.dataset.d); go("read"); });
 }
 
 /* ---------- listening: natural-voice audio first, browser voice as fallback ---------- */

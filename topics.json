@@ -1,22 +1,24 @@
 {
   "topics": [
     {
-      "id": "jingang",
-      "name": "金剛經",
-      "full": "金剛般若波羅蜜經",
-      "unit": "分",
-      "total": 32,
-      "color": "#7a2014",
-      "tagline": "不被表相綁住，心才自由"
+      "id": "fogui",
+      "name": "十五條佛規",
+      "full": "暫訂佛規・十五條佛規",
+      "unit": "條",
+      "total": 15,
+      "color": "#9a3b22",
+      "tagline": "規矩成方圓，修道有依循",
+      "group": "白陽聖訓"
     },
     {
-      "id": "daode",
-      "name": "道德經",
-      "full": "老子道德經",
-      "unit": "章",
-      "total": 81,
-      "color": "#2f4a3a",
-      "tagline": "柔軟的力量，最長久"
+      "id": "shiyuan",
+      "name": "十條大願",
+      "full": "求道所立十條大愿",
+      "unit": "條",
+      "total": 10,
+      "color": "#a0702a",
+      "tagline": "立願不忘，願願落實",
+      "group": "白陽聖訓"
     },
     {
       "id": "tanjing",
@@ -25,16 +27,48 @@
       "unit": "品",
       "total": 10,
       "color": "#5a3a1c",
-      "tagline": "本性具足，當下即是"
+      "tagline": "本性具足，當下即是",
+      "group": "經典"
     },
     {
-      "id": "xinjing",
-      "name": "心經",
-      "full": "般若波羅蜜多心經",
-      "unit": "句",
+      "id": "jiuku",
+      "name": "彌勒救苦真經",
+      "full": "彌勒救苦真經",
+      "unit": "聯",
       "total": null,
-      "color": "#2c3e5c",
-      "tagline": "看透念頭，放下罣礙"
+      "color": "#6b2d4a",
+      "tagline": "每日誦念，句句明白",
+      "group": "經典"
+    },
+    {
+      "id": "baixiao",
+      "name": "百孝經",
+      "full": "百孝經",
+      "unit": "段",
+      "total": null,
+      "color": "#7b4a2a",
+      "tagline": "天地重孝孝當先",
+      "group": "經典"
+    },
+    {
+      "id": "jingang",
+      "name": "金剛經",
+      "full": "金剛般若波羅蜜經",
+      "unit": "分",
+      "total": 32,
+      "color": "#7a2014",
+      "tagline": "不被表相綁住，心才自由",
+      "group": "佛經"
+    },
+    {
+      "id": "sishier",
+      "name": "四十二章經",
+      "full": "佛說四十二章經",
+      "unit": "章",
+      "total": 42,
+      "color": "#3f5a6b",
+      "tagline": "一章一事，句句可行",
+      "group": "佛經"
     },
     {
       "id": "fahua",
@@ -43,7 +77,8 @@
       "unit": "品",
       "total": 28,
       "color": "#8a3b2e",
-      "tagline": "開示悟入，人人皆可成佛"
+      "tagline": "開示悟入，人人皆可成佛",
+      "group": "佛經"
     },
     {
       "id": "puxian",
@@ -52,7 +87,28 @@
       "unit": "願",
       "total": 10,
       "color": "#4a5a7a",
-      "tagline": "願願相續，行行無盡"
+      "tagline": "願願相續，行行無盡",
+      "group": "佛經"
+    },
+    {
+      "id": "daode",
+      "name": "道德經",
+      "full": "老子道德經",
+      "unit": "章",
+      "total": 81,
+      "color": "#2f4a3a",
+      "tagline": "柔軟的力量，最長久",
+      "group": "佛經"
+    },
+    {
+      "id": "xinjing",
+      "name": "心經",
+      "full": "般若波羅蜜多心經",
+      "unit": "句",
+      "total": null,
+      "color": "#2c3e5c",
+      "tagline": "看透念頭，放下罣礙",
+      "hidden": true
     },
     {
       "id": "baiyang",
@@ -61,16 +117,8 @@
       "unit": "願",
       "total": 10,
       "color": "#8a6a2a",
-      "tagline": "立願了願，修辦的方向"
-    },
-    {
-      "id": "jiuku",
-      "name": "彌勒救苦真經",
-      "full": "彌勒救苦真經（光慧註釋版）",
-      "unit": "聯",
-      "total": null,
-      "color": "#6b2d4a",
-      "tagline": "每日誦念，句句明白"
+      "tagline": "立願了願，修辦的方向",
+      "hidden": true
     },
     {
       "id": "review",
@@ -123,17 +171,30 @@
       "hidden": true
     }
   ],
-  "schedule": {
-    "_說明": "依台北時間星期幾（0=週日）。週日在普賢十大願與白陽十大願之間輪替。",
-    "1": "jingang",
-    "2": "daode",
-    "3": "tanjing",
-    "4": "xinjing",
-    "5": "jiuku",
-    "6": "fahua",
-    "0": [
+  "cycle": {
+    "_說明": "自 anchor 起每 every 天發布一則（2026-12-03、12-06…）。第 k 則（k 從 0 起）用 slots[k % 8]；slot 是陣列時，挑其中最久沒講的主題。白陽聖訓約佔一半；之後使用者提供光明的智慧、老師的話、壇主聖訓等原文時，加進 baiyang 陣列。",
+    "anchor": "2026-12-03",
+    "every": 3,
+    "baiyang": [
+      "fogui",
+      "shiyuan"
+    ],
+    "fojing": [
+      "jingang",
+      "sishier",
+      "fahua",
       "puxian",
-      "baiyang"
+      "daode"
+    ],
+    "slots": [
+      "baiyang",
+      "tanjing",
+      "baiyang",
+      "jiuku",
+      "baiyang",
+      "baixiao",
+      "baiyang",
+      "fojing"
     ]
   }
 }

@@ -16,12 +16,13 @@ END:STANDARD
 END:VTIMEZONE
 BEGIN:VEVENT
 UID:daoyi-daily-0630@nancy04212.github.io
-DTSTAMP:20261112T060000Z
-DTSTART;TZID=Asia/Taipei:20261113T063000
-DTEND;TZID=Asia/Taipei:20261113T064500
-RRULE:FREQ=DAILY
-SUMMARY:🪷 每日道義故事
-DESCRIPTION:今天的故事已經準備好了。\n打開：https://meiri-daoyi.pages.dev/
+SEQUENCE:2
+DTSTAMP:20261130T060000Z
+DTSTART;TZID=Asia/Taipei:20261203T073000
+DTEND;TZID=Asia/Taipei:20261203T074500
+RRULE:FREQ=DAILY;INTERVAL=3
+SUMMARY:🪷 每日道義：新的一則
+DESCRIPTION:新的一則已經上架，接下來三天慢慢消化：吸收、審思、沉澱。\n打開：https://meiri-daoyi.pages.dev/
 URL:https://meiri-daoyi.pages.dev/
 TRANSP:TRANSPARENT
 BEGIN:VALARM
@@ -32,12 +33,13 @@ END:VALARM
 END:VEVENT
 BEGIN:VEVENT
 UID:daoyi-evening-2100@nancy04212.github.io
-DTSTAMP:20261112T060000Z
+SEQUENCE:2
+DTSTAMP:20261130T060000Z
 DTSTART;TZID=Asia/Taipei:20261112T210000
 DTEND;TZID=Asia/Taipei:20261112T211000
 RRULE:FREQ=DAILY
 SUMMARY:🌙 今日實踐打卡
-DESCRIPTION:今天的實踐做到了嗎？花一分鐘回來打卡、寫一句心得。\n打開：https://meiri-daoyi.pages.dev/?v=act
+DESCRIPTION:今天的功課做到了嗎？花一分鐘回來打卡、寫一句心得。\n打開：https://meiri-daoyi.pages.dev/?v=act
 URL:https://meiri-daoyi.pages.dev/?v=act
 TRANSP:TRANSPARENT
 BEGIN:VALARM
