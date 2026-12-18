@@ -5,7 +5,7 @@ writes audio/YYYY-MM-DD.mp3 and audio/YYYY-MM-DD.json (segment start times, so
 the app can highlight the paragraph being read). Skips stories whose narration
 text has not changed.
 """
-import asyncio, base64, hashlib, json, os, pathlib, re, subprocess, sys, tempfile, time, urllib.request, urllib.error
+import array, asyncio, base64, hashlib, json, os, pathlib, re, subprocess, sys, tempfile, time, urllib.request, urllib.error
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 GAP = 0.7  # seconds of silence between paragraphs
@@ -23,11 +23,12 @@ STYLE = ("用台灣口音的華語朗讀，語氣溫暖、真誠、自然，像�
 # Gemini 的指示和要唸的文字在同一段裡：只用一行簡短的語氣提示，不用「你是…」的角色設定，
 # 否則模型偶爾會把設定也唸出來（2026-12-18 回報）
 GEMINI_CUE = "用溫暖、從容的說書語氣，以台灣口音的華語朗讀下面的文字："
-PROMPT_VER = "p2"  # 改了提示詞或對齊方式就改這裡，讓舊音檔重做
+PROMPT_VER = "p3"  # 改了提示詞或對齊方式就改這裡，讓舊音檔重做
 PROVIDER = "gemini" if GEMINI_KEY else "openai" if OPENAI_KEY else "edge"
 VOICE = {"gemini": f"gemini:{GEMINI_VOICE}", "openai": f"openai:{OPENAI_MODEL}:{OPENAI_VOICE}", "edge": "zh-TW-HsiaoChenNeural"}[PROVIDER]
 RATE = "-6%"
-CHUNK = int(os.environ.get("TTS_CHUNK", "1400"))  # characters per request
+CHUNK = int(os.environ.get("TTS_CHUNK", "2400"))  # characters per request：每個請求是一次獨立生成，聲音會略有不同，所以切得越少越一致
+SEC_PER_CHAR = 0.24  # 以往音檔的平均語速，用來判斷多唸或被截斷
 _gemini_model = None
 
 pron = {k: v for k, v in json.loads((ROOT / "scripts/pronounce.json").read_text("utf-8")).items() if not k.startswith("_") and k != v}
@@ -90,6 +91,47 @@ def duration(path):
     out = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", str(path)], capture_output=True, text=True).stdout
     return float(out.strip() or 0)
 
+def clean_pcm(raw, sr=24000):
+    """Gemini 每段音檔的結尾（偶爾開頭）會多一小段爆音（約 0.2 秒、破音到滿格），
+    接段時聽起來像斷訊。把邊緣這種「靜音隔開的短促爆音」切掉，再統一音量、淡入淡出。"""
+    a = array.array("h"); a.frombytes(raw[: len(raw) // 2 * 2])
+    f = sr // 100  # 10ms
+    n = len(a) // f
+    if n < 20:
+        return raw
+    pk = [max(abs(v) for v in a[i * f:(i + 1) * f]) for i in range(n)]
+    quiet = lambda i: pk[i] < 600  # 約 -35 dB
+    def runs():
+        out, i = [], 0
+        while i < n:
+            j = i
+            while j < n and quiet(j) == quiet(i): j += 1
+            out.append((quiet(i), i, j)); i = j
+        return out
+    lo, hi = 0, n
+    for _ in range(2):  # 結尾
+        r = [x for x in runs() if x[1] < hi and x[2] <= hi]
+        while r and r[-1][0]: r.pop()
+        if len(r) >= 2 and r[-2][0] and r[-2][2] - r[-2][1] >= 15 and r[-1][2] - r[-1][1] <= 40 and max(pk[r[-1][1]:r[-1][2]]) > 29000:
+            hi = r[-2][1] + 5
+        else:
+            break
+    r = runs()  # 開頭
+    while r and r[0][0]: r.pop(0)
+    if len(r) >= 2 and r[1][0] and r[1][2] - r[1][1] >= 15 and r[0][2] - r[0][1] <= 40 and max(pk[r[0][1]:r[0][2]]) > 29000:
+        lo = max(0, r[1][2] - 5)
+    a = a[lo * f:hi * f]
+    # 統一音量：以說話部分的 RMS 對齊到約 -20 dBFS，避免段與段之間忽大忽小
+    loud = [v for v in a[::4] if abs(v) > 600]
+    if loud:
+        rms = (sum(v * v for v in loud) / len(loud)) ** 0.5
+        g = min(3.0, 3277 / rms) if rms else 1.0
+        a = array.array("h", (max(-32767, min(32767, int(v * g))) for v in a))
+    fade = sr // 50  # 20ms
+    for i in range(min(fade, len(a) // 2)):
+        a[i] = int(a[i] * i / fade); a[-1 - i] = int(a[-1 - i] * i / fade)
+    return a.tobytes()
+
 def silences(path):
     """回傳音檔裡每段停頓：(中點秒數, 長度秒數)。"""
     err = subprocess.run(["ffmpeg", "-hide_banner", "-i", str(path), "-af", "silencedetect=noise=-38dB:d=0.25", "-f", "null", "-"],
@@ -138,7 +180,7 @@ def gemini_synth(text, path):
             try:
                 data = json.loads(_post(url, body, _gemini_auth()))
                 part = next(p for p in data["candidates"][0]["content"]["parts"] if "inlineData" in p)
-                pcm = path.with_suffix(".pcm"); pcm.write_bytes(base64.b64decode(part["inlineData"]["data"]))
+                pcm = path.with_suffix(".pcm"); pcm.write_bytes(clean_pcm(base64.b64decode(part["inlineData"]["data"])))
                 subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-f", "s16le", "-ar", "24000", "-ac", "1", "-i", str(pcm), str(path)], check=True)
                 _gemini_model = model
                 time.sleep(float(os.environ.get("GEMINI_PACE", "21")))
@@ -226,16 +268,21 @@ async def build(story_path, kind="story"):
                 subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", str(f), "-ar", "24000", "-ac", "1", "-c:a", "libmp3lame", "-b:a", "48k", str(raw)], check=True)
                 return raw, duration(raw)
             try:
-                made = [await make(c, chunk) for c, chunk in enumerate(chunks)]
-                # 多唸了東西（例如把語氣提示也唸出來）的請求會明顯偏長：重做一次，取較短的
-                rate = sorted(d / max(1, sum(len(speakable(x)) for _, x in ch)) for (_, d), ch in zip(made, chunks))
-                med = rate[len(rate) // 2]
+                made, used = [], set()
                 for c, chunk in enumerate(chunks):
-                    n = sum(len(speakable(x)) for _, x in chunk); d = made[c][1]
-                    if d > n * med * 1.2 and d - n * med > 6:
-                        print(f"  chunk {c} looks too long ({d:.1f}s vs ~{n*med:.1f}s), redoing once")
+                    made.append(await make(c, chunk)); used.add(_gemini_model)
+                # 同一則故事必須同一個模型唸完，否則聲音會換人；中途換模型就保留舊音檔，下次再做
+                if PROVIDER == "gemini" and len(used) > 1:
+                    raise RuntimeError(f"model changed mid-story: {used}")
+                for c, chunk in enumerate(chunks):
+                    n = sum(len(speakable(x)) for _, x in chunk); d = made[c][1]; exp = n * SEC_PER_CHAR
+                    if (d > exp * 1.35 and d - exp > 6) or d < exp * 0.55:
+                        # 多唸了東西（例如語氣提示）或被截斷：重做一次，取最接近預期長度的
+                        print(f"  chunk {c}: {d:.1f}s vs ~{exp:.1f}s expected, redoing once")
                         again = await make(c, chunk, "b")
-                        if again[1] < d: made[c] = again
+                        if abs(again[1] - exp) < abs(d - exp): made[c] = again
+                        if abs(made[c][1] - exp) > exp * 0.45:
+                            raise RuntimeError(f"chunk {c} length still off ({made[c][1]:.1f}s vs ~{exp:.1f}s)")
                 for (raw, d), chunk in zip(made, chunks):
                     b = align(chunk, d, silences(raw))
                     for i, (key, _) in enumerate(chunk):
