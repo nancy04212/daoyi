@@ -693,9 +693,15 @@ async function loadIndex(force){
   const today = todayTW();
   index = all.filter(x => x.date <= today).sort((a,b) => a.date < b.date ? 1 : -1);
 }
-async function getStory(date){
-  if(cache[date]) return cache[date];
-  return cache[date] = await getJSON(`stories/${date}.json`, {cache: "no-cache"});
+/* 存的是 Promise：預先載入和點擊同時發生時只抓一次；失敗就清掉，下次重抓 */
+function getStory(date){
+  if(!cache[date]) cache[date] = getJSON(`stories/${date}.json`, {cache: "no-cache"}).catch(e => { cache[date] = null; throw e; });
+  return cache[date];
+}
+/* 讀完一則後，背景先抓好上一則、下一則，按下去就立刻打開 */
+function prefetchNear(date){
+  const i = index.findIndex(x => x.date === date);
+  [index[i - 1], index[i + 1]].forEach(x => { if(x) getStory(x.date).catch(() => {}); });
 }
 
 /* ---------- routing ---------- */
@@ -718,6 +724,7 @@ async function openStory(date, scroll){
   if(location.hash.replace("#","") !== date) history.replaceState(null, "", "#"+date);
   renderRead();
   if(scroll !== false) window.scrollTo(0, 0);
+  prefetchNear(date);
 }
 
 /* ---------- read view ---------- */
@@ -799,7 +806,11 @@ function renderRead(){
     sheet(`<h3>本則目錄<button class="x" data-close aria-label="關閉">✕</button></h3><div class="toclist">` + SECS.map(([id,n]) => `<a href="#${id}" data-id="${id}">${n}<span class="chev" style="margin-top:8px"></span></a>`).join("") + `</div>`);
     $$("#sheetBody .toclist a").forEach(a => a.onclick = e => { e.preventDefault(); closeSheet(); setTimeout(() => jump(a.dataset.id), 200); });
   };
-  $$(".pager button").forEach(b => b.onclick = () => b.dataset.d && openStory(b.dataset.d));
+  $$(".pager button").forEach(b => b.onclick = async () => {
+    if(!b.dataset.d || b.getAttribute("aria-busy")) return;
+    b.setAttribute("aria-busy", "true"); const sp = b.querySelector("span"), was = sp.textContent; sp.textContent = "載入中…";
+    try{ await openStory(b.dataset.d); }catch(e){ sp.textContent = was; b.removeAttribute("aria-busy"); toast("連線不穩，再按一次"); }
+  });
   if($("#chalGo")) $("#chalGo").onclick = () => go("act");
   if($("#banner")){ $("#bannerX").onclick = () => { store.set("bannerX", true); $("#banner").remove(); }; $("#bannerGo").onclick = showInstall; }
   updateProgress();
