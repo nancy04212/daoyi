@@ -20,10 +20,9 @@ OPENAI_VOICE = os.environ.get("OPENAI_VOICE", "marin").strip()
 # OpenAI 有獨立的 instructions 欄位，不會被唸出來
 STYLE = ("用台灣口音的華語朗讀，語氣溫暖、真誠、自然，像說書人和好朋友分享一段故事；"
          "句子之間有適當停頓，講到道理時放慢、篤定。不要像播報新聞，也不要過度誇張。")
-# Gemini 的指示和要唸的文字在同一段裡：只用一行簡短的語氣提示，不用「你是…」的角色設定，
-# 否則模型偶爾會把設定也唸出來（2026-12-18 回報）
-GEMINI_CUE = "用溫暖、從容的說書語氣，以台灣口音的華語朗讀下面的文字："
-PROMPT_VER = "p3"  # 改了提示詞或對齊方式就改這裡，讓舊音檔重做
+# Gemini 沒有獨立的語氣欄位，任何指示都和要唸的文字放在同一段，模型偶爾會把指示也唸出來
+# （2026-12-18 回報）。所以只送要唸的文字；溫暖的語氣靠聲音 Sulafat 本身。
+PROMPT_VER = "p4"  # 改了提示詞或對齊方式就改這裡，讓舊音檔重做
 PROVIDER = "gemini" if GEMINI_KEY else "openai" if OPENAI_KEY else "edge"
 VOICE = {"gemini": f"gemini:{GEMINI_VOICE}", "openai": f"openai:{OPENAI_MODEL}:{OPENAI_VOICE}", "edge": "zh-TW-HsiaoChenNeural"}[PROVIDER]
 RATE = "-6%"
@@ -92,35 +91,24 @@ def duration(path):
     return float(out.strip() or 0)
 
 def clean_pcm(raw, sr=24000):
-    """Gemini 每段音檔的結尾（偶爾開頭）會多一小段爆音（約 0.2 秒、破音到滿格），
-    接段時聽起來像斷訊。把邊緣這種「靜音隔開的短促爆音」切掉，再統一音量、淡入淡出。"""
+    """Gemini 每次生成的結尾都會多一段約 0.2 秒、破音到滿格的爆音，接段或結束時像斷訊。
+    在結尾 0.6 秒內找破音，從它前面最近的小空隙切掉；再統一音量、淡入淡出。"""
     a = array.array("h"); a.frombytes(raw[: len(raw) // 2 * 2])
     f = sr // 100  # 10ms
     n = len(a) // f
     if n < 20:
         return raw
     pk = [max(abs(v) for v in a[i * f:(i + 1) * f]) for i in range(n)]
-    quiet = lambda i: pk[i] < 600  # 約 -35 dB
-    def runs():
-        out, i = [], 0
-        while i < n:
-            j = i
-            while j < n and quiet(j) == quiet(i): j += 1
-            out.append((quiet(i), i, j)); i = j
-        return out
-    lo, hi = 0, n
-    for _ in range(2):  # 結尾
-        r = [x for x in runs() if x[1] < hi and x[2] <= hi]
-        while r and r[-1][0]: r.pop()
-        if len(r) >= 2 and r[-2][0] and r[-2][2] - r[-2][1] >= 15 and r[-1][2] - r[-1][1] <= 40 and max(pk[r[-1][1]:r[-1][2]]) > 29000:
-            hi = r[-2][1] + 5
-        else:
-            break
-    r = runs()  # 開頭
-    while r and r[0][0]: r.pop(0)
-    if len(r) >= 2 and r[1][0] and r[1][2] - r[1][1] >= 15 and r[0][2] - r[0][1] <= 40 and max(pk[r[0][1]:r[0][2]]) > 29000:
-        lo = max(0, r[1][2] - 5)
-    a = a[lo * f:hi * f]
+    e = n
+    while e > 0 and pk[e - 1] < 300: e -= 1  # 跳過結尾靜音
+    for _ in range(2):
+        hot = [i for i in range(max(0, e - 60), e) if pk[i] >= 28000]
+        if not hot: break
+        gaps = [g for g in range(max(0, hot[0] - 20), hot[0]) if pk[g] < 1500]
+        if not gaps or not (15 <= e - gaps[-1] <= 25): break
+        e = gaps[-1]
+        while e > 0 and pk[e - 1] < 300: e -= 1
+    a = a[: min(n, e + 5) * f]
     # 統一音量：以說話部分的 RMS 對齊到約 -20 dBFS，避免段與段之間忽大忽小
     loud = [v for v in a[::4] if abs(v) > 600]
     if loud:
@@ -173,7 +161,7 @@ def gemini_synth(text, path):
     last = None
     for model in models:
         url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
-        body = {"contents": [{"parts": [{"text": GEMINI_CUE + "\n" + text}]}],
+        body = {"contents": [{"parts": [{"text": text}]}],
                 "generationConfig": {"responseModalities": ["AUDIO"],
                                      "speechConfig": {"voiceConfig": {"prebuiltVoiceConfig": {"voiceName": GEMINI_VOICE}}}}}
         for attempt in range(6):
