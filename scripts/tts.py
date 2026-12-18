@@ -5,7 +5,7 @@ writes audio/YYYY-MM-DD.mp3 and audio/YYYY-MM-DD.json (segment start times, so
 the app can highlight the paragraph being read). Skips stories whose narration
 text has not changed.
 """
-import asyncio, base64, hashlib, json, os, pathlib, re, subprocess, sys, tempfile, time, urllib.request, urllib.error
+import array, asyncio, base64, hashlib, json, os, pathlib, re, subprocess, sys, tempfile, time, urllib.request, urllib.error
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 GAP = 0.7  # seconds of silence between paragraphs
@@ -17,13 +17,17 @@ GEMINI_MODELS = [m for m in [os.environ.get("GEMINI_TTS_MODEL", "").strip(), "ge
 GEMINI_VOICE = os.environ.get("GEMINI_VOICE", "Sulafat").strip() or "Sulafat"
 OPENAI_MODEL = os.environ.get("OPENAI_TTS_MODEL", "gpt-4o-mini-tts").strip()
 OPENAI_VOICE = os.environ.get("OPENAI_VOICE", "marin").strip()
-STYLE = ("請用台灣口音的華語朗讀。你是一位溫暖、真誠的說書人，像在和好朋友分享一段很有感觸的故事："
-         "語氣自然、有抑揚頓挫，句子之間有適當的停頓，講到對話時帶一點人物的情緒，講到道理時放慢、篤定。"
-         "不要像播報新聞，也不要過度誇張。只唸出內容本身。")
+# OpenAI 有獨立的 instructions 欄位，不會被唸出來
+STYLE = ("用台灣口音的華語朗讀，語氣溫暖、真誠、自然，像說書人和好朋友分享一段故事；"
+         "句子之間有適當停頓，講到道理時放慢、篤定。不要像播報新聞，也不要過度誇張。")
+# Gemini 沒有獨立的語氣欄位，任何指示都和要唸的文字放在同一段，模型偶爾會把指示也唸出來
+# （2026-12-18 回報）。所以只送要唸的文字；溫暖的語氣靠聲音 Sulafat 本身。
+PROMPT_VER = "p4"  # 改了提示詞或對齊方式就改這裡，讓舊音檔重做
 PROVIDER = "gemini" if GEMINI_KEY else "openai" if OPENAI_KEY else "edge"
 VOICE = {"gemini": f"gemini:{GEMINI_VOICE}", "openai": f"openai:{OPENAI_MODEL}:{OPENAI_VOICE}", "edge": "zh-TW-HsiaoChenNeural"}[PROVIDER]
 RATE = "-6%"
-CHUNK = int(os.environ.get("TTS_CHUNK", "1400"))  # characters per request
+CHUNK = int(os.environ.get("TTS_CHUNK", "2400"))  # characters per request：每個請求是一次獨立生成，聲音會略有不同，所以切得越少越一致
+SEC_PER_CHAR = 0.24  # 以往音檔的平均語速，用來判斷多唸或被截斷
 _gemini_model = None
 
 pron = {k: v for k, v in json.loads((ROOT / "scripts/pronounce.json").read_text("utf-8")).items() if not k.startswith("_") and k != v}
@@ -86,6 +90,60 @@ def duration(path):
     out = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", str(path)], capture_output=True, text=True).stdout
     return float(out.strip() or 0)
 
+def clean_pcm(raw, sr=24000):
+    """Gemini 每次生成的結尾都會多一段約 0.2 秒、破音到滿格的爆音，接段或結束時像斷訊。
+    在結尾 0.6 秒內找破音，從它前面最近的小空隙切掉；再統一音量、淡入淡出。"""
+    a = array.array("h"); a.frombytes(raw[: len(raw) // 2 * 2])
+    f = sr // 100  # 10ms
+    n = len(a) // f
+    if n < 20:
+        return raw
+    pk = [max(abs(v) for v in a[i * f:(i + 1) * f]) for i in range(n)]
+    e = n
+    while e > 0 and pk[e - 1] < 300: e -= 1  # 跳過結尾靜音
+    for _ in range(2):
+        hot = [i for i in range(max(0, e - 60), e) if pk[i] >= 28000]
+        if not hot: break
+        gaps = [g for g in range(max(0, hot[0] - 20), hot[0]) if pk[g] < 1500]
+        if not gaps or not (15 <= e - gaps[-1] <= 25): break
+        e = gaps[-1]
+        while e > 0 and pk[e - 1] < 300: e -= 1
+    a = a[: min(n, e + 5) * f]
+    # 統一音量：以說話部分的 RMS 對齊到約 -20 dBFS，避免段與段之間忽大忽小
+    loud = [v for v in a[::4] if abs(v) > 600]
+    if loud:
+        rms = (sum(v * v for v in loud) / len(loud)) ** 0.5
+        g = min(3.0, 3277 / rms) if rms else 1.0
+        a = array.array("h", (max(-32767, min(32767, int(v * g))) for v in a))
+    fade = sr // 50  # 20ms
+    for i in range(min(fade, len(a) // 2)):
+        a[i] = int(a[i] * i / fade); a[-1 - i] = int(a[-1 - i] * i / fade)
+    return a.tobytes()
+
+def silences(path):
+    """回傳音檔裡每段停頓：(中點秒數, 長度秒數)。"""
+    err = subprocess.run(["ffmpeg", "-hide_banner", "-i", str(path), "-af", "silencedetect=noise=-38dB:d=0.25", "-f", "null", "-"],
+                         capture_output=True, text=True).stderr
+    st = [float(x) for x in re.findall(r"silence_start: ([\d.]+)", err)]
+    en = [float(x) for x in re.findall(r"silence_end: ([\d.]+)", err)]
+    return [((a + b) / 2, b - a) for a, b in zip(st, en)]
+
+def align(chunk, d, pauses):
+    """把一個請求的音檔切回各段：先照字數估算段落交界，再對到附近最明顯（最長）的停頓。
+    段落之間空一行，朗讀時的停頓通常比句中停頓長。"""
+    lens = [max(1, len(speakable(x))) for _, x in chunk]
+    total = sum(lens); est, acc = [], 0
+    for n in lens[:-1]:
+        acc += n; est.append(d * acc / total)
+    cuts, lo = [], 0.0
+    for i, e in enumerate(est):
+        hi = est[i + 1] if i + 1 < len(est) else d
+        win = max(4.0, d * 0.12)
+        cand = [(p, ln) for p, ln in pauses if lo < p < hi + win * 0.5 and abs(p - e) <= win]
+        c = min(cand, key=lambda x: abs(x[0] - e) / win - x[1])[0] if cand else max(lo, e)
+        cuts.append(c); lo = c + 0.2
+    return [0.0] + cuts + [d]
+
 def _post(url, body, headers):
     req = urllib.request.Request(url, data=json.dumps(body).encode(), headers={"Content-Type": "application/json", **headers})
     with urllib.request.urlopen(req, timeout=180) as r:
@@ -103,14 +161,14 @@ def gemini_synth(text, path):
     last = None
     for model in models:
         url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
-        body = {"contents": [{"parts": [{"text": STYLE + "\n\n" + text}]}],
+        body = {"contents": [{"parts": [{"text": text}]}],
                 "generationConfig": {"responseModalities": ["AUDIO"],
                                      "speechConfig": {"voiceConfig": {"prebuiltVoiceConfig": {"voiceName": GEMINI_VOICE}}}}}
         for attempt in range(6):
             try:
                 data = json.loads(_post(url, body, _gemini_auth()))
                 part = next(p for p in data["candidates"][0]["content"]["parts"] if "inlineData" in p)
-                pcm = path.with_suffix(".pcm"); pcm.write_bytes(base64.b64decode(part["inlineData"]["data"]))
+                pcm = path.with_suffix(".pcm"); pcm.write_bytes(clean_pcm(base64.b64decode(part["inlineData"]["data"])))
                 subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-f", "s16le", "-ar", "24000", "-ac", "1", "-i", str(pcm), str(path)], check=True)
                 _gemini_model = model
                 time.sleep(float(os.environ.get("GEMINI_PACE", "21")))
@@ -171,7 +229,7 @@ async def build(story_path, kind="story"):
             return False
         seg = [("", p) for p in paras(script)]
         out_base = ROOT / "audio" / f"{date}-talk"
-    digest = hashlib.sha1((VOICE + RATE + json.dumps(seg, ensure_ascii=False) + json.dumps(pron, ensure_ascii=False)).encode()).hexdigest()[:12]
+    digest = hashlib.sha1((VOICE + RATE + PROMPT_VER + json.dumps(seg, ensure_ascii=False) + json.dumps(pron, ensure_ascii=False)).encode()).hexdigest()[:12]
     meta_path = out_base.with_suffix(".json")
     if meta_path.exists() and json.loads(meta_path.read_text("utf-8")).get("hash") == digest and out_base.with_suffix(".mp3").exists():
         return False
@@ -191,16 +249,32 @@ async def build(story_path, kind="story"):
                 cur.append((key, text)); size += len(text)
             if cur: chunks.append(cur)
             print(f"  {len(chunks)} requests")
+            async def make(c, chunk, tag=""):
+                f = td / f"c{c:02d}{tag}.mp3"
+                await synth("\n\n".join(x for _, x in chunk), f)
+                raw = td / f"c{c:02d}{tag}r.mp3"
+                subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", str(f), "-ar", "24000", "-ac", "1", "-c:a", "libmp3lame", "-b:a", "48k", str(raw)], check=True)
+                return raw, duration(raw)
             try:
+                made, used = [], set()
                 for c, chunk in enumerate(chunks):
-                    f = td / f"c{c:02d}.mp3"
-                    await synth("\n\n".join(x for _, x in chunk), f)
-                    raw = td / f"c{c:02d}r.mp3"
-                    subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", str(f), "-ar", "24000", "-ac", "1", "-c:a", "libmp3lame", "-b:a", "48k", str(raw)], check=True)
-                    d = duration(raw); total = sum(len(x) for _, x in chunk) or 1; s0 = t
-                    for key, text in chunk:
-                        dd = d * len(text) / total
-                        marks.append({"key": key, "start": round(s0, 2), "end": round(s0 + dd, 2)}); s0 += dd
+                    made.append(await make(c, chunk)); used.add(_gemini_model)
+                # 同一則故事必須同一個模型唸完，否則聲音會換人；中途換模型就保留舊音檔，下次再做
+                if PROVIDER == "gemini" and len(used) > 1:
+                    raise RuntimeError(f"model changed mid-story: {used}")
+                for c, chunk in enumerate(chunks):
+                    n = sum(len(speakable(x)) for _, x in chunk); d = made[c][1]; exp = n * SEC_PER_CHAR
+                    if (d > exp * 1.35 and d - exp > 6) or d < exp * 0.55:
+                        # 多唸了東西（例如語氣提示）或被截斷：重做一次，取最接近預期長度的
+                        print(f"  chunk {c}: {d:.1f}s vs ~{exp:.1f}s expected, redoing once")
+                        again = await make(c, chunk, "b")
+                        if abs(again[1] - exp) < abs(d - exp): made[c] = again
+                        if abs(made[c][1] - exp) > exp * 0.45:
+                            raise RuntimeError(f"chunk {c} length still off ({made[c][1]:.1f}s vs ~{exp:.1f}s)")
+                for (raw, d), chunk in zip(made, chunks):
+                    b = align(chunk, d, silences(raw))
+                    for i, (key, _) in enumerate(chunk):
+                        marks.append({"key": key, "start": round(t + b[i], 2), "end": round(t + b[i + 1], 2)})
                     files += [raw, silence]; t += d + GAP
             except Exception as e:
                 print("  !! natural voice unavailable, keeping previous audio:", str(e)[:300])
@@ -225,7 +299,12 @@ async def main():
     (ROOT / "audio").mkdir(exist_ok=True)
     only = sys.argv[1:]
     changed = False
-    for p in sorted((ROOT / "stories").glob("????-??-??.json")):
+    # 免費額度有限：先做今天這則，再做預排的未來故事，最後才補舊的
+    today = time.strftime("%Y-%m-%d", time.gmtime(time.time() + 8 * 3600))
+    allp = sorted((ROOT / "stories").glob("????-??-??.json"))
+    past = [p for p in allp if p.stem <= today][::-1]
+    order = past[:1] + [p for p in allp if p.stem > today] + past[1:]
+    for p in order:
         if only and p.stem not in only:
             continue
         changed |= await build(p, "story")

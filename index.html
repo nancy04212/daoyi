@@ -671,17 +671,37 @@ applyPrefs();
 
 /* ---------- data ---------- */
 let index = [], cache = {}, current = null, topics = [], topicMap = {};
+/* 連線偶爾會斷：失敗或拿到的不是 JSON 時，稍等再試（共 4 次） */
+async function getJSON(url, opts){
+  let err;
+  for(let i = 0; i < 4; i++){
+    try{
+      const r = await fetch(typeof url === "function" ? url() : url, opts);
+      if(!r.ok) throw new Error("HTTP " + r.status);
+      return await r.json();
+    }catch(e){ err = e; if(i < 3) await new Promise(ok => setTimeout(ok, 300 * (i + 1) * (i + 1))); }
+  }
+  throw err;
+}
+/* 台北日期 YYYY-MM-DD；預先寫好的未來故事，到當天才出現 */
+const todayTW = () => new Date().toLocaleDateString("sv-SE", {timeZone: "Asia/Taipei"});
 async function loadTopics(){
-  try{ const r = await fetch("topics.json"); const j = await r.json(); topics = j.topics || []; topicMap = Object.fromEntries(topics.map(t => [t.id, t])); }catch(e){}
+  try{ const j = await getJSON("topics.json"); topics = j.topics || []; topicMap = Object.fromEntries(topics.map(t => [t.id, t])); }catch(e){}
 }
 async function loadIndex(force){
-  const r = await fetch("stories/index.json?t=" + Date.now(), {cache: "no-store"});
-  index = (await r.json()).sort((a,b) => a.date < b.date ? 1 : -1);
+  const all = await getJSON(() => "stories/index.json?t=" + Date.now(), {cache: "no-store"});
+  const today = todayTW();
+  index = all.filter(x => x.date <= today).sort((a,b) => a.date < b.date ? 1 : -1);
 }
-async function getStory(date){
-  if(cache[date]) return cache[date];
-  const r = await fetch(`stories/${date}.json`, {cache: "no-cache"});
-  return cache[date] = await r.json();
+/* 存的是 Promise：預先載入和點擊同時發生時只抓一次；失敗就清掉，下次重抓 */
+function getStory(date){
+  if(!cache[date]) cache[date] = getJSON(`stories/${date}.json`, {cache: "no-cache"}).catch(e => { cache[date] = null; throw e; });
+  return cache[date];
+}
+/* 讀完一則後，背景先抓好上一則、下一則，按下去就立刻打開 */
+function prefetchNear(date){
+  const i = index.findIndex(x => x.date === date);
+  [index[i - 1], index[i + 1]].forEach(x => { if(x) getStory(x.date).catch(() => {}); });
 }
 
 /* ---------- routing ---------- */
@@ -704,6 +724,7 @@ async function openStory(date, scroll){
   if(location.hash.replace("#","") !== date) history.replaceState(null, "", "#"+date);
   renderRead();
   if(scroll !== false) window.scrollTo(0, 0);
+  prefetchNear(date);
 }
 
 /* ---------- read view ---------- */
@@ -785,7 +806,11 @@ function renderRead(){
     sheet(`<h3>本則目錄<button class="x" data-close aria-label="關閉">✕</button></h3><div class="toclist">` + SECS.map(([id,n]) => `<a href="#${id}" data-id="${id}">${n}<span class="chev" style="margin-top:8px"></span></a>`).join("") + `</div>`);
     $$("#sheetBody .toclist a").forEach(a => a.onclick = e => { e.preventDefault(); closeSheet(); setTimeout(() => jump(a.dataset.id), 200); });
   };
-  $$(".pager button").forEach(b => b.onclick = () => b.dataset.d && openStory(b.dataset.d));
+  $$(".pager button").forEach(b => b.onclick = async () => {
+    if(!b.dataset.d || b.getAttribute("aria-busy")) return;
+    b.setAttribute("aria-busy", "true"); const sp = b.querySelector("span"), was = sp.textContent; sp.textContent = "載入中…";
+    try{ await openStory(b.dataset.d); }catch(e){ sp.textContent = was; b.removeAttribute("aria-busy"); toast("連線不穩，再按一次"); }
+  });
   if($("#chalGo")) $("#chalGo").onclick = () => go("act");
   if($("#banner")){ $("#bannerX").onclick = () => { store.set("bannerX", true); $("#banner").remove(); }; $("#bannerGo").onclick = showInstall; }
   updateProgress();
@@ -1286,7 +1311,8 @@ async function boot(force){
     const v = new URLSearchParams(location.search).get("v");
     if(["list","practice","set","act"].includes(v)) go(v);
   }catch(e){
-    $("#readMain").innerHTML = `<div class="empty">讀不到故事，請確認網路後重新整理。</div>`;
+    $("#readMain").innerHTML = `<div class="empty">讀不到故事，請確認網路後再試一次。<div class="btnrow" style="max-width:220px;margin:18px auto 0"><button class="btn primary" id="retryBoot">再試一次</button></div></div>`;
+    $("#retryBoot").onclick = () => { $("#readMain").innerHTML = `<div class="empty">讀取中…</div>`; boot(true); };
   }
 }
 boot(false);
