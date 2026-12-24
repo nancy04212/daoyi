@@ -2,13 +2,19 @@ name: 從暫存表發布新故事
 on:
   workflow_dispatch:
   schedule:
+    # GitHub 的排程偶爾整次漏跑，所以早上多排幾次；沒有新故事時很快就結束
     - cron: "41 22 * * *"   # 06:41 台北
+    - cron: "3 23 * * *"    # 07:03 台北
     - cron: "19 23 * * *"   # 07:19 台北
+    - cron: "47 23 * * *"   # 07:47 台北
+    - cron: "17 0 * * *"    # 08:17 台北
     - cron: "7 1 * * *"     # 09:07 台北
+    - cron: "37 2 * * *"    # 10:37 台北
     - cron: "29 8 * * *"    # 16:29 台北（語音額度重置後）
 permissions:
   contents: write
   pages: write
+  issues: write
 concurrency:
   group: publish
   cancel-in-progress: false
@@ -36,6 +42,12 @@ jobs:
           git push
           curl -sS -X POST -H "Authorization: Bearer ${{ secrets.GITHUB_TOKEN }}" -H "Accept: application/vnd.github+json" \
             https://api.github.com/repos/${{ github.repository }}/pages/builds || true
+      - name: 檢查今天的故事是否上架（沒有就開 issue 通知）
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+        run: python scripts/watchdog.py
+        continue-on-error: true
       - name: 安裝語音工具
         run: |
           pip install edge-tts
