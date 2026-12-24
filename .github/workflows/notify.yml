@@ -1,0 +1,36 @@
+name: 新故事通知
+on:
+  workflow_run:
+    workflows: ["從暫存表發布新故事"]
+    types: [completed]
+  schedule:
+    - cron: "50 22 * * *"   # 06:50 台北：預先排好的故事當天出現時
+    - cron: "40 23 * * *"   # 07:40 台北：補送
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: notify
+  cancel-in-progress: false
+jobs:
+  notify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install pywebpush
+      - name: 送出通知
+        env:
+          VAPID_PRIVATE_KEY: ${{ secrets.VAPID_PRIVATE_KEY }}
+        run: python scripts/notify.py
+      - name: 記錄已通知
+        if: env.NOTIFIED == '1'
+        run: |
+          git config user.name "daoyi-bot"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add notify/last.txt
+          git commit -m "已通知 $(cat notify/last.txt)"
+          git pull --rebase origin main
+          git push

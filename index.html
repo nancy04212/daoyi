@@ -366,6 +366,10 @@ a.setrow:hover,button.setrow:hover{background:var(--fill)}
 .setrow .ico svg{width:18px;height:18px}
 .setrow .lbl{flex:1;font-size:16px}
 .setrow .val{color:var(--mute);font-size:15px}
+.sw{position:relative;width:51px;height:31px;border-radius:16px;background:var(--line);flex:none;transition:background .2s}
+.sw::after{content:"";position:absolute;top:2px;left:2px;width:27px;height:27px;border-radius:50%;background:#fff;box-shadow:0 2px 4px rgba(0,0,0,.2);transition:transform .2s}
+.sw.on{background:#34c759}.sw.on::after{transform:translateX(20px)}
+.setrow[aria-busy] .sw{opacity:.5}
 .gtitle{font-size:13px;color:var(--mute);margin:24px 16px 7px;letter-spacing:.5px}
 .gfoot{font-size:13px;color:var(--mute);margin:8px 16px 0;line-height:1.65}
 
@@ -559,8 +563,10 @@ dl.parts{margin:2px 0 0;padding:0;background:none;font-size:.95em}
   </div>
   <div class="gtitle">提醒</div>
   <div class="group">
+    <button class="setrow hidden" id="pushRow" role="switch" aria-checked="false"><div class="ico" style="background:#ff9500"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 8a6 6 0 1 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg></div><div class="lbl">新故事通知</div><div class="val" id="pushVal"></div><div class="sw" id="pushSw"></div></button>
     <a class="setrow" href="daoyi.ics"><div class="ico" style="background:#e5372b"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M3 10h18M8 3v4M16 3v4"/></svg></div><div class="lbl"><span class="only-m">加入手機行事曆</span><span class="only-d">加入電腦行事曆</span></div><div class="val">每天 6:30</div><div class="chev"></div></a>
   </div>
+  <div class="gfoot" id="pushFoot"></div>
   <div class="gfoot">點一下會開啟行事曆，選「加入全部」。建議先新增一個名為「道義」的行事曆，加入時選它，就不會和其他行程混在一起。</div>
   <div class="gtitle">App</div>
   <div class="group">
@@ -1317,6 +1323,48 @@ async function boot(force){
 }
 boot(false);
 if("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(()=>{});
+
+/* ---------- 新故事通知 ---------- */
+const VAPID_PUBLIC = "BHEut71WOeBrOtEU5Cklr7uB8b1cr4ov5JMCTFP3H3h3_XBs7eByrPFFsPgd4FE_li_OklDcbDgT-UyD9EKP0xU";
+const pushOK = "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
+const b64u = t => { t = t.replace(/-/g, "+").replace(/_/g, "/"); while(t.length % 4) t += "="; return Uint8Array.from(atob(t), c => c.charCodeAt(0)); };
+async function pushSub(){ const r = await navigator.serviceWorker.ready; return r.pushManager.getSubscription(); }
+async function pushState(){
+  const row = $("#pushRow"), val = $("#pushVal"), sw = $("#pushSw"), foot = $("#pushFoot");
+  let ready = false;
+  try{ ready = (await getJSON("api/push", {cache: "no-store"})).ready; }catch(e){}
+  if(!ready) return;
+  row.classList.remove("hidden");
+  const set = (on, v, f) => { sw.classList.toggle("on", on); sw.hidden = v !== ""; row.setAttribute("aria-checked", on); val.textContent = v; foot.textContent = f; };
+  if(isIOS && !isStandalone) return set(false, "先加到主畫面", "iPhone、iPad 要先加到主畫面，從主畫面打開，才能收到通知。");
+  if(!pushOK) return set(false, "不支援", "這個瀏覽器收不到通知，請改用 Chrome、Edge 或 Safari。");
+  if(Notification.permission === "denied") return set(false, "已封鎖", isIOS ? "到「設定 › 通知 › 每日道義」打開允許通知。" : "點網址列左邊的圖示 › 通知 › 允許，再回來打開。");
+  const on = !!(await pushSub().catch(() => null));
+  set(on, "", on ? "新故事上架時會通知你，點通知就直接打開。" : "新故事上架時通知你。");
+}
+$("#pushRow").onclick = async () => {
+  const row = $("#pushRow");
+  if(row.getAttribute("aria-busy")) return;
+  if(isIOS && !isStandalone){ $("#howInstall").click(); return; }
+  if(!pushOK || Notification.permission === "denied"){ toast($("#pushFoot").textContent); return; }
+  row.setAttribute("aria-busy", "true");
+  try{
+    const cur = await pushSub();
+    if(cur){
+      await fetch("api/push", {method: "DELETE", headers: {"content-type": "application/json"}, body: JSON.stringify({endpoint: cur.endpoint})}).catch(() => {});
+      await cur.unsubscribe(); toast("已關閉通知");
+    }else{
+      if(await Notification.requestPermission() !== "granted"){ await pushState(); return; }
+      const reg = await navigator.serviceWorker.ready;
+      const sub = await reg.pushManager.subscribe({userVisibleOnly: true, applicationServerKey: b64u(VAPID_PUBLIC)});
+      const r = await fetch("api/push", {method: "POST", headers: {"content-type": "application/json"}, body: JSON.stringify({subscription: sub.toJSON()})});
+      if(!r.ok){ await sub.unsubscribe(); throw new Error("save " + r.status); }
+      toast("已開啟，新故事上架會通知你");
+    }
+  }catch(e){ toast("沒有成功，稍後再試一次"); }
+  finally{ row.removeAttribute("aria-busy"); pushState(); }
+};
+pushState();
 let lastRefresh = Date.now(), swReg = null;
 async function refresh(manual){
   const before = index[0]?.date;
